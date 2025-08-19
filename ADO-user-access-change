@@ -1,0 +1,69 @@
+trigger:
+- none
+# schedules:
+#   - cron: "30 0 1 * *" # Run at 6:00 AM IST on the 1st
+#     branches:
+#       include:
+#         - license-change
+#     always: true
+pr:
+  branches:
+    include:
+      - license-change
+      
+pool:
+  name: Sc-DevOps-Agent-VMSS2
+ 
+steps:
+# - task: PowerShell@2
+#   inputs:
+#     targetType: 'inline'
+#     script: |
+#       az login --use-device-code
+#   displayName: 'Azure Login'
+- task: AzureCLI@2
+  inputs:
+    azureSubscription: 'ExelatechCloud-DevOps-Workload-Identity'
+    scriptType: 'bash'
+    scriptLocation: 'inlineScript'
+    inlineScript: 'az extension add --name azure-devops -y --allow-preview false'
+  displayName: "Az Login"
+- task: PowerShell@2
+  displayName: 'Update ADO Licenses for Inactive Users'
+  inputs:
+    targetType: 'inline'
+    script: |
+      $orgUrl = 'https://dev.azure.com/ExelatechCloud/'
+      az extension add --name azure-devops -y --allow-preview false
+      az devops configure --defaults organization=$orgUrl
+ 
+      $json = az devops user list --top 1000 --output json
+      $users = $json | ConvertFrom-Json
+ 
+      $today = Get-Date
+ 
+      foreach ($user in $users.items) {
+        $email = $user.user.principalName
+        $createdDate = if ($user.dateCreated) { Get-Date $user.dateCreated } else { $null }
+        $lastAccessRaw = $user.lastAccessedDate
+        $inactiveDays = if ($lastAccessRaw -and $lastAccessRaw -ne "Never") {
+            ($today - (Get-Date $lastAccessRaw)).Days
+        } else {
+            [int]::MaxValue  # Treat 'Never' as very old
+        }
+        
+        $ageDays = if ($createdDate) { ($today - $createdDate).Days } else { [int]::MaxValue }
+ 
+        if ($inactiveDays -gt 90 -and $ageDays -gt 15) {
+          if ($user.accessLevel.licenseDisplayName -eq "Basic") {
+            Write-Host "$email is inactive for $inactiveDays days and created $ageDays days ago. Changing to Stakeholder..."
+            #az devops user update --user $email --license-type stakeholder --organization $orgUrl *> $null
+          } else {
+            #Write-Host "$email already has $($user.accessLevel.licenseDisplayName) license. Skipping..."
+          }
+        } else {
+          # Write-Host "$email is either active recently or too new. Skipping..."
+        }
+      }
+      exit 0
+
